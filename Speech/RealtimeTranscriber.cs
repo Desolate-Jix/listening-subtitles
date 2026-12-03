@@ -36,7 +36,7 @@ public sealed class RealtimeTranscriber : ListeningSubtitles.Core.ITranscriber
     private readonly object _sync = new(), _events = new();
     private readonly Queue<AudioChunk> _queue = new();
     private readonly SemaphoreSlim _available = new(0);
-    private readonly ClientVoiceGate _gate = new();
+    private readonly ClientVoiceGate _gate;
     private readonly TaskCompletionSource _created = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private readonly TaskCompletionSource _updated = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private readonly LinkedList<Turn> _turns = new();
@@ -67,6 +67,7 @@ public sealed class RealtimeTranscriber : ListeningSubtitles.Core.ITranscriber
         TimeProvider? timeProvider, TimeSpan? readinessTimeout, bool createDefaultTransport)
     {
         if (!Enum.IsDefined(source)) throw new ArgumentException(AppText.T("音频来源无效。", "Invalid audio source."), nameof(source));
+        _gate = new ClientVoiceGate(source);
         if (model is not ("gpt-live-transcribe" or "gpt-transcribe"))
             throw new ArgumentException(AppText.T("实时转写目前支持 gpt-live-transcribe 或 gpt-transcribe。", "Realtime transcription supports gpt-live-transcribe or gpt-transcribe."), nameof(model));
         ArgumentNullException.ThrowIfNull(language);

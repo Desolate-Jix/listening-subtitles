@@ -11,6 +11,7 @@ var tests = new (string Name, Func<Task> Run)[]
     ("Interface language localizes errors without changing speech data", InterfaceLanguage),
     ("Session uses official endpoint and GA PCM transcription schema", Schema),
     ("VAD suppresses silence and short noise, preserving onset", VoiceGate),
+    ("Quiet system playback is sent unchanged while microphone and noise gates stay conservative", QuietSystemVoice),
     ("VAD commits silence, callback cessation and maximum duration", VoiceBoundaries),
     ("Subtitle cue timing uses captured audio even when transcript arrives late", CueTiming),
     ("Transport aggregates deltas and finalizes in committed order once", Transcripts),
@@ -102,6 +103,44 @@ static Task VoiceGate()
     Check(click.Push(Pcm(200, false), TimeSpan.FromMilliseconds(200)).Count == 0, "short noise was committed");
     Check(click.Tick(TimeSpan.FromSeconds(2)).Count == 0, "short noise timer committed");
     return Task.CompletedTask;
+}
+
+static async Task QuietSystemVoice()
+{
+    // Generated tone only: about 0.0042 RMS and 0.0157 peak, with no recorded audio.
+    var expected = QuietPlayback(1200).Concat(Pcm(800, false)).ToArray();
+    foreach (var source in new[] { AudioSourceKind.System, AudioSourceKind.Microphone })
+    {
+        var socket = new FakeTransport(); var clock = new ManualClock();
+        await using var client = new RealtimeTranscriber(source, "gpt-live-transcribe", "en", socket, clock);
+        await client.StartAsync("fake-only", default);
+        void Feed(byte[] pcm)
+        {
+            foreach (var chunk in pcm.Chunk(50 * 48))
+            {
+                clock.Advance(TimeSpan.FromMilliseconds(50));
+                Check(client.TryAppend(chunk), "synthetic PCM was rejected before VAD");
+            }
+        }
+        Feed(expected);
+        await Until(() => QueuedBytes(client) == 0, "quiet input did not drain through the sender");
+        if (source == AudioSourceKind.System)
+        {
+            await Until(() => socket.Commits == 1, "quiet system playback never produced a commit");
+            Feed(Tone(1200, 32)); // Continuous nonzero floor must remain filtered after the turn.
+            await Until(() => QueuedBytes(client) == 0, "background noise did not drain through the sender");
+            using var uploaded = new MemoryStream();
+            foreach (var message in socket.Sent)
+            {
+                using var json = JsonDocument.Parse(message);
+                if (json.RootElement.GetProperty("type").GetString() == "input_audio_buffer.append")
+                    uploaded.Write(Convert.FromBase64String(json.RootElement.GetProperty("audio").GetString()!));
+            }
+            Check(socket.Commits == 1 && uploaded.ToArray().SequenceEqual(expected),
+                "quiet playback was suppressed or altered, or the low continuous floor was uploaded");
+        }
+        else Check(socket.AudioMessages == 0 && socket.Commits == 0, "microphone source lost its conservative gate");
+    }
 }
 
 static Task VoiceBoundaries()
@@ -450,6 +489,19 @@ static byte[] Pcm(int milliseconds, bool voice)
 {
     var bytes = new byte[milliseconds * 48];
     if (voice) for (var i = 0; i < bytes.Length; i += 2) { var sample = (short)(Math.Sin(i / 2.0 * 2 * Math.PI * 440 / 24000) * 6000); bytes[i] = (byte)sample; bytes[i + 1] = (byte)(sample >> 8); }
+    return bytes;
+}
+static byte[] QuietPlayback(int milliseconds)
+{
+    var bytes = new byte[milliseconds * 48];
+    for (int i = 0; i < bytes.Length / 2; i++)
+    {
+        var frameSample = i % 480;
+        var sample = (short)Math.Round(Math.Sin(frameSample * 2 * Math.PI * 1000 / 24000) * 188);
+        if (frameSample == 6) sample = 514;
+        else if (frameSample == 18) sample = -514;
+        bytes[i * 2] = (byte)sample; bytes[i * 2 + 1] = (byte)(sample >> 8);
+    }
     return bytes;
 }
 static void Clear(IEnumerable<VoiceAction> actions) { foreach (var action in actions) if (action.Pcm is { } bytes) Array.Clear(bytes); }

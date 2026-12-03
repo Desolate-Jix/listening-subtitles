@@ -7,7 +7,7 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <ApplicationManifest>app.manifest</ApplicationManifest>
     <ApplicationIcon>assets/listening-subtitles.ico</ApplicationIcon>
-    <Version>1.6.0</Version>
+    <Version>1.6.1</Version>
     <Description>Bilingual Windows speech recognition, multilingual subtitle translation and SRT/WebVTT export</Description>
     <RepositoryUrl>https://github.com/Desolate-Jix/listening-subtitles</RepositoryUrl>
     <PackageLicenseExpression>MIT</PackageLicenseExpression>

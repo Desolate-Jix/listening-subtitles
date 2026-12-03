@@ -1,4 +1,5 @@
 using System.Security.Cryptography;
+using ListeningSubtitles.Audio;
 
 namespace ListeningSubtitles.Speech;
 
@@ -6,7 +7,7 @@ internal enum VoiceActionKind { Append, Commit }
 internal sealed record VoiceAction(VoiceActionKind Kind, byte[]? Pcm = null, TimeSpan Start = default, TimeSpan End = default);
 
 /// <summary>Bounded energy VAD for 24kHz mono PCM16; it never uploads idle silence.</summary>
-internal sealed class ClientVoiceGate : IDisposable
+internal sealed class ClientVoiceGate(AudioSourceKind source = AudioSourceKind.System) : IDisposable
 {
     private const int BytesPerMillisecond = 48;
     private const int FrameBytes = 20 * BytesPerMillisecond;
@@ -14,6 +15,9 @@ internal sealed class ClientVoiceGate : IDisposable
     private const int MinimumSpeechBytes = 200 * BytesPerMillisecond;
     private const int EndSilenceBytes = 800 * BytesPerMillisecond;
     private const int MaximumTurnBytes = 5000 * BytesPerMillisecond;
+    // Shared-mode playback can be quiet even when speech is clearly audible to the listener.
+    private readonly int minimumRms = source == AudioSourceKind.System ? 64 : 400;
+    private readonly int minimumPeak = source == AudioSourceKind.System ? 160 : 800;
     private readonly Queue<byte[]> _preRoll = new();
     private readonly List<byte[]> _candidate = [];
     private readonly byte[] _partial = new byte[FrameBytes];
@@ -119,7 +123,7 @@ internal sealed class ClientVoiceGate : IDisposable
         ClearBuffered();
     }
 
-    private static bool IsVoice(byte[] pcm)
+    private bool IsVoice(byte[] pcm)
     {
         long energy = 0;
         var peak = 0;
@@ -129,8 +133,7 @@ internal sealed class ClientVoiceGate : IDisposable
             energy += (long)value * value;
             peak = Math.Max(peak, Math.Abs((int)value));
         }
-        // Conservative fixed energy gate; real microphones/noise still need human validation.
-        return energy / (pcm.Length / 2) >= 400L * 400 && peak >= 800;
+        return peak >= minimumPeak && energy >= (long)minimumRms * minimumRms * (pcm.Length / 2);
     }
 
     private void ClearBuffered()
